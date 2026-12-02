@@ -4,13 +4,14 @@ import csv
 import html
 import re
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 BASE_DIR = Path(__file__).parent
 INPUT_FILE = BASE_DIR / "data" / "avito_sample.html"
 OUTPUT_FILE = BASE_DIR / "results" / "listings.csv"
 
-ITEM_START_RE = re.compile(r'(?=<div[^>]*data-marker="item"[\s>])')
+ITEM_START_RE = re.compile(r'<div(?=[^>]*data-marker="item"[\s>])')
 ITEM_ID_RE = re.compile(r'data-item-id="(\d+)"')
 TITLE_RE = re.compile(r'data-marker="item-title"[^>]*>([^<]+)</a>')
 URL_RE = re.compile(r'data-marker="item-title"[^>]*href="([^"?]+)')
@@ -20,6 +21,19 @@ CITY_RE = re.compile(r'data-marker="item-location".*?<span[^>]*>([^<]+)', re.DOT
 TITLE_PARTS_RE = re.compile(r"^(.+?),\s*((?:19|20)\d{2})(?:,\s*(\d[\d\s]*?)\s*км)?")
 
 COLUMNS = ["id", "model", "year", "mileage_km", "price_rub", "city", "url"]
+
+
+def iter_item_blocks(page: str) -> Iterator[str]:
+    """Выдаёт HTML объявления от его открывающего тега до следующего."""
+    start = None
+    for match in ITEM_START_RE.finditer(page):
+        next_start = match.start()
+        if start is not None:
+            yield page[start:next_start]
+        start = next_start
+
+    if start is not None:
+        yield page[start:]
 
 
 def find(pattern: re.Pattern[str], text: str) -> str:
@@ -47,7 +61,7 @@ def main() -> None:
     """Читает HTML (путь можно передать аргументом) и сохраняет объявления в CSV."""
     input_file = Path(sys.argv[1]) if len(sys.argv) > 1 else INPUT_FILE
     page = input_file.read_text(encoding="utf-8")
-    items = [parse_item(block) for block in ITEM_START_RE.split(page)[1:]]
+    items = [parse_item(block) for block in iter_item_blocks(page)]
 
     OUTPUT_FILE.parent.mkdir(exist_ok=True)
     with OUTPUT_FILE.open("w", encoding="utf-8-sig", newline="") as file:

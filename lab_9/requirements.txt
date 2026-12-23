@@ -1,1 +1,1 @@
-# Only the Python standard library is used
+omegaconf==2.4.0

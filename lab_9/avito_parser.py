@@ -1,14 +1,16 @@
 """Разбор сохранённой страницы выдачи Avito регулярными выражениями."""
 
+import argparse
 import csv
 import html
 import re
-import sys
 from pathlib import Path
 
-BASE_DIR = Path(__file__).parent
-INPUT_FILE = BASE_DIR / "data" / "avito_sample.html"
-OUTPUT_FILE = BASE_DIR / "results" / "listings.csv"
+from omegaconf import DictConfig, OmegaConf
+from omegaconf.errors import OmegaConfBaseException
+
+BASE_DIR = Path(__file__).resolve().parent
+CONFIG_DIR = BASE_DIR / "configs"
 
 ITEM_START_RE = re.compile(r'(?=<div[^>]*data-marker="item"[\s>])')
 ITEM_ID_RE = re.compile(r'data-item-id="(\d+)"')
@@ -43,18 +45,47 @@ def parse_item(block: str) -> dict[str, str]:
     }
 
 
-def main() -> None:
-    """Читает HTML (путь можно передать аргументом) и сохраняет объявления в CSV."""
-    input_file = Path(sys.argv[1]) if len(sys.argv) > 1 else INPUT_FILE
-    page = input_file.read_text(encoding="utf-8")
-    items = [parse_item(block) for block in ITEM_START_RE.split(page)[1:]]
+def load_config(profile: str) -> DictConfig:
+    """Загружает общие настройки и применяет выбранный профиль."""
+    base = OmegaConf.load(CONFIG_DIR / "base.yaml")
+    OmegaConf.set_struct(base, True)
+    config = OmegaConf.merge(base, OmegaConf.load(CONFIG_DIR / f"{profile}.yaml"))
+    if config.limit is not None and (type(config.limit) is not int or config.limit < 1):
+        raise ValueError("limit должен быть положительным целым числом или null")
+    delimiter = config.output.delimiter
+    if not isinstance(delimiter, str) or len(delimiter) != 1:
+        raise ValueError("Разделитель CSV должен состоять из одного символа")
+    return config
 
-    OUTPUT_FILE.parent.mkdir(exist_ok=True)
-    with OUTPUT_FILE.open("w", encoding="utf-8-sig", newline="") as file:
-        writer = csv.DictWriter(file, fieldnames=COLUMNS)
+
+def main() -> None:
+    """Разбирает HTML с учётом настроек профиля и аргументов запуска."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("input_file", nargs="?", type=Path)
+    parser.add_argument("--profile", choices=("dev", "prod"), default="prod")
+    parser.add_argument("--output", type=Path)
+    args = parser.parse_args()
+
+    try:
+        config = load_config(args.profile)
+        source = args.input_file or BASE_DIR / config.input
+        output = args.output or BASE_DIR / config.output.path
+        if source.resolve() == output.resolve():
+            parser.error("Для CSV нужен отдельный файл")
+        page = source.read_text(encoding="utf-8")
+    except (OSError, ValueError, OmegaConfBaseException) as error:
+        parser.error(str(error))
+
+    blocks = ITEM_START_RE.split(page)[1:]
+    items = [parse_item(block) for block in blocks[: config.limit]]
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with output.open("w", encoding=config.output.encoding, newline="") as file:
+        writer = csv.DictWriter(
+            file, fieldnames=COLUMNS, delimiter=config.output.delimiter
+        )
         writer.writeheader()
         writer.writerows(items)
-    print(f"Saved {len(items)} listings to {OUTPUT_FILE}")
+    print(f"Сохранено объявлений: {len(items)}. Результат в {output}")
 
 
 if __name__ == "__main__":

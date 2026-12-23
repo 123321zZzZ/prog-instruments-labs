@@ -1,6 +1,6 @@
 input: data/avito_sample.html
 output:
-  path: results/listings.csv
+  path: ???
   encoding: utf-8-sig
   delimiter: ","
-limit: null
+limit: ???
